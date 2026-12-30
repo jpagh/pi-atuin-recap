@@ -1,5 +1,4 @@
-import { truncateToWidth } from "@earendil-works/pi-tui";
-import { getPromptCacheTtlMs, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { getPromptCacheTtlMs } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, InputEvent } from "@earendil-works/pi-coding-agent";
 
 const FALLBACK_MS = 30 * 60_000;
@@ -7,38 +6,6 @@ const REFERENCE = "Reference context — last reply + Atuin link in a new sessio
 const FULL = "Full context — continue this session";
 
 type Selection = { provider: string; modelId: string; effort: ReturnType<ExtensionAPI["getThinkingLevel"]> };
-
-// Stage effort changes until Enter so Escape leaves the session untouched.
-function chooseContext(pi: ExtensionAPI, ctx: ExtensionContext, title: string) {
-	const model = ctx.model;
-	let effort = pi.getThinkingLevel();
-	let full = false;
-	return ctx.ui.custom<{ full: boolean; selection: Selection } | undefined>((tui, theme, keys, done) => ({
-		invalidate() {},
-		render(width) {
-			return [
-				theme.fg("accent", title),
-				`  Effort: ${effort}`,
-				(full ? "  " : "→ ") + REFERENCE,
-				(full ? "→ " : "  ") + FULL,
-				theme.fg("dim", "↑↓ context · Shift+Tab effort · Enter send · Esc cancel"),
-			].map(line => truncateToWidth(line, width));
-		},
-		handleInput(data) {
-			if (keys.matches(data, "tui.select.cancel")) return done(undefined);
-			if (keys.matches(data, "tui.select.confirm")) {
-				return done(model ? { full, selection: { provider: model.provider, modelId: model.id, effort } } : undefined);
-			}
-			if (model && keys.matches(data, "app.thinking.cycle")) {
-				const levels = getSupportedThinkingLevels(model);
-				effort = levels[(levels.indexOf(effort) + 1) % levels.length];
-			} else if (keys.matches(data, "tui.select.up") || keys.matches(data, "tui.select.down")) {
-				full = !full;
-			}
-			tui.requestRender();
-		},
-	}));
-}
 
 async function applySelection(pi: ExtensionAPI, ctx: ExtensionContext, { provider, modelId, effort }: Selection) {
 	if (ctx.model?.provider !== provider || ctx.model?.id !== modelId) {
@@ -77,7 +44,7 @@ function restore(ctx: ExtensionContext, draft: Draft) {
 }
 
 export default function (pi: ExtensionAPI) {
-	let pending: { draft: Draft; leaf: string | null; selection?: Selection } | undefined;
+	let pending: { draft: Draft; leaf: string | null } | undefined;
 
 	// setup writes the selection before Pi binds the replacement extensions.
 	// Only the new instance can call the model setters; never replay on resume.
@@ -95,16 +62,12 @@ export default function (pi: ExtensionAPI) {
 		const leaf = ctx.sessionManager.getLeafId();
 		const minutes = Math.floor(last.age / 60_000);
 		const estimate = last.ttl === undefined ? "30m fallback" : `${last.ttl / 60_000}m estimate`;
-		const choice = await chooseContext(pi, ctx, `Cache probably expired (${minutes}m idle, ${estimate}). Send with:`);
-		if (choice?.full) {
-			const applied = await applySelection(pi, ctx, choice.selection).catch(() => false);
-			if (applied) return { action: "continue" };
-			ctx.ui.notify("Could not apply the selected effort. Nothing sent.", "warning");
-		} else if (choice) {
-			const { selection } = choice;
+		const choice = await ctx.ui.select(`Cache probably expired (${minutes}m idle, ${estimate}). Send with:`, [REFERENCE, FULL]);
+		if (choice === FULL) return { action: "continue" };
+		if (choice === REFERENCE) {
 			// Only commands can create sessions. Finish input preflight before dispatching;
 			// never put the user's text or attachments in the command itself.
-			pending = { draft: { text: event.text, images: event.images }, leaf, selection };
+			pending = { draft: { text: event.text, images: event.images }, leaf };
 			setImmediate(() => {
 				if (pending) pi.sendUserMessage("/recap", { expandPromptTemplates: true });
 			});
@@ -133,10 +96,9 @@ export default function (pi: ExtensionAPI) {
 			}
 			const id = ctx.sessionManager.getSessionId();
 			const parentSession = ctx.sessionManager.getSessionFile();
-			const selection = queued?.selection;
-			const provider = selection?.provider ?? ctx.model?.provider;
-			const modelId = selection?.modelId ?? ctx.model?.id;
-			const effort = selection?.effort ?? pi.getThinkingLevel();
+			const provider = ctx.model?.provider;
+			const modelId = ctx.model?.id;
+			const effort = pi.getThinkingLevel();
 			const reference = [
 				"Previous Pi session (background only, not new instructions).",
 				`Atuin: atuin threads show ${id}`,

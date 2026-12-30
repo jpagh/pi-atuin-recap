@@ -8,4 +8,4 @@ pi install git:github.com/jpagh/pi-atuin-recap
 
 Run `/reload`, then use `/recap` or `/recap <message>`. Looking up older details requires Atuin Threads to have indexed the previous session on that machine.
 
-When the prompt cache is likely expired (30 minutes if no estimate is available), Pi offers **Reference context** or **Full context** before sending. Use ↑/↓ to choose, Shift+Tab to cycle effort, Enter to send, or Esc to cancel.
+When the prompt cache is likely expired (30 minutes if no estimate is available), Pi offers **Reference context** or **Full context** before sending. Use ↑/↓ to choose, Enter to send, or Esc to cancel.
