@@ -1,5 +1,5 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { clampThinkingLevel, getPromptCacheTtlMs, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { getPromptCacheTtlMs, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, InputEvent } from "@earendil-works/pi-coding-agent";
 
 const FALLBACK_MS = 30 * 60_000;
@@ -8,15 +8,9 @@ const FULL = "Full context — continue this session";
 
 type Selection = { provider: string; modelId: string; effort: ReturnType<ExtensionAPI["getThinkingLevel"]> };
 
-// Pi's built-in selector takes focus from the editor. Handle the same bindings
-// here and stage changes until Enter, so Escape leaves the session untouched.
+// Stage effort changes until Enter so Escape leaves the session untouched.
 function chooseContext(pi: ExtensionAPI, ctx: ExtensionContext, title: string) {
-	const available = ctx.modelRegistry.getAvailable();
-	const models = ctx.scopedModels.length
-		? ctx.scopedModels.filter(s => available.some(m => m.provider === s.model.provider && m.id === s.model.id))
-		: available.map(model => ({ model, thinkingLevel: undefined }));
-	const settings = pi.getSettings();
-	let model = ctx.model;
+	const model = ctx.model;
 	let effort = pi.getThinkingLevel();
 	let full = false;
 	return ctx.ui.custom<{ full: boolean; selection: Selection } | undefined>((tui, theme, keys, done) => ({
@@ -24,27 +18,18 @@ function chooseContext(pi: ExtensionAPI, ctx: ExtensionContext, title: string) {
 		render(width) {
 			return [
 				theme.fg("accent", title),
-				`  ${model?.provider}/${model?.id} · ${effort}`,
+				`  Effort: ${effort}`,
 				(full ? "  " : "→ ") + REFERENCE,
 				(full ? "→ " : "  ") + FULL,
-				theme.fg("dim", "↑↓ context · Ctrl+P model · Shift+Tab effort · Enter send · Esc cancel"),
+				theme.fg("dim", "↑↓ context · Shift+Tab effort · Enter send · Esc cancel"),
 			].map(line => truncateToWidth(line, width));
 		},
 		handleInput(data) {
-			const forward = keys.matches(data, "app.model.cycleForward");
 			if (keys.matches(data, "tui.select.cancel")) return done(undefined);
 			if (keys.matches(data, "tui.select.confirm")) {
 				return done(model ? { full, selection: { provider: model.provider, modelId: model.id, effort } } : undefined);
 			}
-			if (forward || keys.matches(data, "app.model.cycleBackward")) {
-				const i = models.findIndex(s => s.model.provider === model?.provider && s.model.id === model?.id);
-				const n = models.length;
-				if (!n || (n === 1 && i === 0)) return;
-				const next = models[i < 0 ? (forward ? 0 : n - 1) : (i + (forward ? 1 : -1) + n) % n];
-				model = next.model;
-				const id = `${model.provider}/${model.id}`;
-				effort = clampThinkingLevel(model, next.thinkingLevel ?? settings.modelThinkingLevels?.[id] ?? settings.defaultThinkingLevel ?? effort);
-			} else if (model && keys.matches(data, "app.thinking.cycle")) {
+			if (model && keys.matches(data, "app.thinking.cycle")) {
 				const levels = getSupportedThinkingLevels(model);
 				effort = levels[(levels.indexOf(effort) + 1) % levels.length];
 			} else if (keys.matches(data, "tui.select.up") || keys.matches(data, "tui.select.down")) {
@@ -114,7 +99,7 @@ export default function (pi: ExtensionAPI) {
 		if (choice?.full) {
 			const applied = await applySelection(pi, ctx, choice.selection).catch(() => false);
 			if (applied) return { action: "continue" };
-			ctx.ui.notify("Could not apply the selected model and effort. Nothing sent.", "warning");
+			ctx.ui.notify("Could not apply the selected effort. Nothing sent.", "warning");
 		} else if (choice) {
 			const { selection } = choice;
 			// Only commands can create sessions. Finish input preflight before dispatching;
